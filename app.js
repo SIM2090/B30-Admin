@@ -116,14 +116,67 @@
     return JSON.stringify(sortKeys(data));
   }
 
-  function signPayload(payload) {
-    if (typeof KJUR === "undefined") throw new Error("کتابخانه امضا لود نشد");
+  // ─── امضا با WebCrypto مرورگر (بدون کتابخانه CDN) ───
+  function pemBodyToBytes(pem) {
+    const b64 = pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToB64(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function derLen(n) {
+    if (n < 0x80) return [n];
+    const out = [];
+    while (n > 0) {
+      out.unshift(n & 0xff);
+      n >>= 8;
+    }
+    return [0x80 | out.length, ...out];
+  }
+
+  function derWrap(tag, body) {
+    return [tag, ...derLen(body.length), ...body];
+  }
+
+  // کلید PKCS#1 (BEGIN RSA PRIVATE KEY) را به PKCS#8 تبدیل می‌کند
+  function pkcs1ToPkcs8(pkcs1) {
+    const rsaAlg = derWrap(0x30, [
+      0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01,
+      0x05, 0x00,
+    ]);
+    const version = [0x02, 0x01, 0x00];
+    const octet = derWrap(0x04, pkcs1);
+    const body = [...version, ...rsaAlg, ...octet];
+    return new Uint8Array(derWrap(0x30, body));
+  }
+
+  async function signPayload(payload) {
     const pem = getPem();
     if (!pem.includes("PRIVATE KEY")) throw new Error("کلید خصوصی معتبر نیست");
-    const sig = new KJUR.crypto.Signature({ alg: "SHA256withRSA" });
-    sig.init(pem);
-    sig.updateString(payload);
-    return hextob64(sig.sign());
+    const subtle = window.crypto && window.crypto.subtle;
+    if (!subtle) throw new Error("مرورگر از WebCrypto پشتیبانی نمی‌کند — از Chrome یا Edge استفاده کنید");
+    let keyBytes = pemBodyToBytes(pem);
+    if (/BEGIN RSA PRIVATE KEY/.test(pem)) keyBytes = pkcs1ToPkcs8(keyBytes);
+    const key = await subtle.importKey(
+      "pkcs8",
+      keyBytes.buffer,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const sigBuf = await subtle.sign(
+      "RSASSA-PKCS1-v1_5",
+      key,
+      new TextEncoder().encode(payload),
+    );
+    return bytesToB64(new Uint8Array(sigBuf));
   }
 
   function utf8ToBase64(str) {
@@ -217,6 +270,8 @@
         : `<div class="req-shot placeholder">بدون عکس</div>`;
       const locals = (r.local_ips || []).join(", ") || "—";
       const cust = (r.customer_name || "").trim();
+      const source = r.source === "mobile" ? "موبایل" : "دسکتاپ";
+      const platform = r.source === "mobile" ? ` / ${escapeHtml(r.platform || "—")}` : "";
       card.innerHTML = `
         ${shotHtml}
         <div>
@@ -226,6 +281,7 @@
             <div><dt>IP محلی</dt><dd class="mono">${escapeHtml(locals)}</dd></div>
             <div><dt>سیستم</dt><dd>${escapeHtml(r.hostname || "—")} / ${escapeHtml(r.username || "—")}</dd></div>
             <div><dt>سیستم‌عامل</dt><dd>${escapeHtml(r.os || "—")}</dd></div>
+            <div><dt>نوع دستگاه</dt><dd>${source}${platform}</dd></div>
             <div><dt>نسخه برنامه</dt><dd>${escapeHtml(r.app_version || "—")}</dd></div>
             <div><dt>زمان</dt><dd>${escapeHtml(r.collected_at || "—")}</dd></div>
             <div style="grid-column:1/-1"><dt>HWID (فقط برای شما)</dt><dd class="mono">${escapeHtml(r.hwid || "—")}</dd></div>
@@ -417,7 +473,7 @@
     $("btn-publish").disabled = true;
     try {
       const payload = canonicalPayload(doc);
-      const sig = signPayload(payload);
+      const sig = await signPayload(payload);
       const signed = JSON.stringify({ payload, sig }, null, 2) + "\n";
       // 1) Contents API (CORS-safe) — مسیر اصلی
       const cpath = "devices.signed.json";
