@@ -198,6 +198,7 @@ tr:hover td { background: #f7fbfc; }
   font-size: 0.8rem;
   font-weight: 600;
 }
+.badge.flash { background: rgba(15, 106, 154, 0.14); color: #0f6a9a; }
 .badge.on { background: rgba(31, 122, 77, 0.14); color: var(--ok); }
 .badge.off { background: rgba(179, 58, 58, 0.12); color: var(--danger); }
 
