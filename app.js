@@ -93,13 +93,23 @@
   }
 
   function normalizeDevice(d) {
-    return {
+    const out = {
       hwid: String(d.hwid || "").trim().toUpperCase(),
       name: String(d.name || "").trim() || "بدون نام",
       max_intersections: Math.max(1, parseInt(d.max_intersections, 10) || 1),
       enabled: d.enabled !== false,
       exp: String(d.exp || "2099-12-31").slice(0, 10),
     };
+    // نوع دستگاه و پلن را نگه دار تا ذخیرهٔ پنل آن‌ها را پاک نکند
+    if (d.type === "flash") out.type = "flash";
+    if (d.plan) out.plan = String(d.plan);
+    if (d.added) out.added = String(d.added).slice(0, 10);
+    return out;
+  }
+
+  function deviceTypeBadge(d) {
+    if (d.type === "flash") return '<span class="badge flash">فلش</span>';
+    return '<span class="badge">دسکتاپ</span>';
   }
 
   function sortKeys(value) {
@@ -208,13 +218,14 @@
     tbody.innerHTML = "";
     if (!rows.length) {
       tbody.innerHTML =
-        '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:28px">دستگاهی نیست</td></tr>';
+        '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:28px">دستگاهی نیست</td></tr>';
     } else {
       for (const { d, i } of rows) {
         const tr = document.createElement("tr");
         tr.innerHTML = `
           <td>${escapeHtml(d.name)}</td>
           <td class="hwid-cell">${escapeHtml(d.hwid)}</td>
+          <td>${deviceTypeBadge(d)}</td>
           <td>${d.max_intersections}</td>
           <td>${escapeHtml(d.exp)}</td>
           <td><span class="badge ${d.enabled ? "on" : "off"}">${d.enabled ? "فعال" : "قطع"}</span></td>
@@ -373,12 +384,13 @@
     const d =
       index >= 0
         ? doc.devices[index]
-        : { name: "", hwid: "", max_intersections: 4, enabled: true, exp: "2099-12-31" };
+        : { name: "", hwid: "", max_intersections: 4, enabled: true, exp: "2099-12-31", type: "desktop" };
     $("dialog-title").textContent = index >= 0 ? "ویرایش دستگاه" : "دستگاه جدید";
     $("f-name").value = d.name || "";
     $("f-hwid").value = d.hwid || "";
     $("f-max").value = d.max_intersections || 4;
     $("f-exp").value = d.exp || "2099-12-31";
+    $("f-type").value = d.type === "flash" ? "flash" : "desktop";
     $("f-enabled").checked = d.enabled !== false;
     dialog.showModal();
   }
@@ -593,12 +605,16 @@
   $("btn-dialog-cancel").addEventListener("click", () => dialog.close());
   $("btn-dialog-save").addEventListener("click", async (ev) => {
     ev.preventDefault();
+    const prev = editIndex >= 0 ? doc.devices[editIndex] : {};
     const device = normalizeDevice({
       name: $("f-name").value,
       hwid: $("f-hwid").value,
       max_intersections: $("f-max").value,
       exp: $("f-exp").value,
       enabled: $("f-enabled").checked,
+      type: $("f-type").value,
+      plan: prev.plan,
+      added: prev.added,
     });
     if (!device.hwid) {
       alert("HWID را وارد کنید");
