@@ -484,7 +484,17 @@
     setStatus("در حال امضا و انتشار...");
     $("btn-publish").disabled = true;
     try {
-      const payload = canonicalPayload(doc);
+      // همان فایلی که در گیت است امضا شود (نه نسخهٔ قدیمیِ باز مانده در مرورگر)
+      const file = await gh(`/repos/${CFG.licensesRepo}/contents/${CFG.devicesPath}`);
+      sha = file.sha;
+      const fresh = JSON.parse(base64ToUtf8(file.content));
+      if (!Array.isArray(fresh.devices)) throw new Error("devices.json کلید devices ندارد");
+      const pubDoc = {
+        updated: fresh.updated || today(),
+        note: fresh.note || "پنل مجوز B30 — مدیریت آنلاین",
+        devices: fresh.devices,
+      };
+      const payload = canonicalPayload(pubDoc);
       const sig = await signPayload(payload);
       const signed = JSON.stringify({ payload, sig }, null, 2) + "\n";
       // 1) Contents API (CORS-safe) — مسیر اصلی
@@ -500,7 +510,7 @@
         method: "PUT",
         json: true,
         body: JSON.stringify({
-          message: `publish registry (${doc.devices.length} devices)`,
+          message: `publish registry (${pubDoc.devices.length} devices)`,
           content: utf8ToBase64(signed),
           ...(csha ? { sha: csha } : {}),
         }),
